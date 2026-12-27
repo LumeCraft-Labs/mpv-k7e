@@ -1,0 +1,60 @@
+# Fetched sources and generated build trees
+/build/
+/_b/
+/builddir/
+/dist/
+/out/
+/install/
+/prefix/
+/artifacts/
+
+# Local dependency and package-manager state
+/.deps/
+/.cache/
+/.venv/
+__pycache__/
+*.py[cod]
+
+# Meson, Ninja and compiler output
+.ninja_deps
+.ninja_log
+compile_commands.json
+meson-private/
+meson-logs/
+meson-info/
+CMakeFiles/
+CMakeCache.txt
+*.obj
+*.o
+*.lo
+*.a
+*.lib
+*.exp
+*.pdb
+*.ilk
+
+# Executables, archives and package outputs
+*.exe
+*.dll
+*.so
+*.dylib
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.pkg.tar.*
+*.whl
+
+# Logs and local configuration
+*.log
+.env.local
+*.local
+
+# IDE and OS metadata
+/.vscode/
+/.idea/
+/.vs/
+.DS_Store
+Thumbs.db
+Desktop.ini

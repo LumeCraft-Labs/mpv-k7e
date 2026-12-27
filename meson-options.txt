@@ -1,0 +1,14 @@
+# Each non-comment line is passed directly to `meson setup`.
+-Dk7e=enabled
+-Dlibmpv=true
+
+# Required Windows runtime and rendering stack.
+-Dd3d11=enabled
+-Dlcms2=enabled
+-Dlua=luajit
+-Dshaderc=enabled
+-Dspirv-cross=enabled
+-Dwasapi=enabled
+-Dzimg=enabled
+
+# libass and libplacebo are unconditional required mpv dependencies.
