@@ -199,6 +199,7 @@ struct priv {
     bool passthrough;
     bool engine_initialized;
     bool dovi_warning_logged;
+    bool dovi_yuv_roundtrip;
 
     struct mp_thread_pool *thread_pool;
     mp_mutex job_lock;
@@ -849,18 +850,153 @@ static bool image_has_dovi(const struct mp_image *source)
            source->params.repr.dovi;
 }
 
+static bool get_source_yuv_layout(
+    const struct mp_image *source,
+    int *shift_x, int *shift_y, int *component_bits)
+{
+    if (!(source->fmt.flags & MP_IMGFLAG_YUV_P) ||
+        (source->fmt.flags & MP_IMGFLAG_GRAY) ||
+        source->fmt.num_planes < 3 ||
+        !((source->fmt.chroma_xs == 1 &&
+           source->fmt.chroma_ys == 1) ||
+          (source->fmt.chroma_xs == 1 &&
+           source->fmt.chroma_ys == 0) ||
+          (source->fmt.chroma_xs == 0 &&
+           source->fmt.chroma_ys == 0)))
+    {
+        return false;
+    }
+    *shift_x = source->fmt.chroma_xs;
+    *shift_y = source->fmt.chroma_ys;
+    const int source_bits =
+        source->params.repr.bits.color_depth
+            ? source->params.repr.bits.color_depth
+            : (source->params.repr.bits.sample_depth
+                   ? source->params.repr.bits.sample_depth
+                   : 8);
+    *component_bits =
+        source_bits <= 8 ? 8 :
+        source_bits == 10 ? 10 : 16;
+    return true;
+}
+
+static int get_yuv_imgfmt(
+    int shift_x, int shift_y, int component_bits)
+{
+    const bool is_420 = shift_x == 1 && shift_y == 1;
+    const bool is_422 = shift_x == 1 && shift_y == 0;
+    switch (component_bits) {
+    case 8:
+        return pixfmt2imgfmt(
+            is_420 ? AV_PIX_FMT_YUV420P :
+            is_422 ? AV_PIX_FMT_YUV422P :
+                     AV_PIX_FMT_YUV444P);
+    case 10:
+        return pixfmt2imgfmt(
+            is_420 ? AV_PIX_FMT_YUV420P10LE :
+            is_422 ? AV_PIX_FMT_YUV422P10LE :
+                     AV_PIX_FMT_YUV444P10LE);
+    case 16:
+        return pixfmt2imgfmt(
+            is_420 ? AV_PIX_FMT_YUV420P16LE :
+            is_422 ? AV_PIX_FMT_YUV422P16LE :
+                     AV_PIX_FMT_YUV444P16LE);
+    default:
+        return 0;
+    }
+}
+
+static int get_yuv_engine_format(
+    int shift_x, int shift_y, int component_bits)
+{
+    const bool is_420 = shift_x == 1 && shift_y == 1;
+    const bool is_422 = shift_x == 1 && shift_y == 0;
+    switch (component_bits) {
+    case 8:
+        return is_420 ? K7SENGINE_PIXEL_FORMAT_YUV420P8 :
+               is_422 ? K7SENGINE_PIXEL_FORMAT_YUV422P8 :
+                        K7SENGINE_PIXEL_FORMAT_YUV444P8;
+    case 10:
+        return is_420 ? K7SENGINE_PIXEL_FORMAT_YUV420P10 :
+               is_422 ? K7SENGINE_PIXEL_FORMAT_YUV422P10 :
+                        K7SENGINE_PIXEL_FORMAT_YUV444P10;
+    case 16:
+        return is_420 ? K7SENGINE_PIXEL_FORMAT_YUV420P16 :
+               is_422 ? K7SENGINE_PIXEL_FORMAT_YUV422P16 :
+                        K7SENGINE_PIXEL_FORMAT_YUV444P16;
+    default:
+        return 0;
+    }
+}
+
+static bool get_source_dovi_yuv_formats(
+    const struct mp_image *source,
+    int *imgfmt, int *engine_format, int *component_bits)
+{
+    int shift_x = 0;
+    int shift_y = 0;
+    if (!get_source_yuv_layout(
+            source, &shift_x, &shift_y, component_bits)) {
+        return false;
+    }
+    *imgfmt = get_yuv_imgfmt(
+        shift_x, shift_y, *component_bits);
+    *engine_format = get_yuv_engine_format(
+        shift_x, shift_y, *component_bits);
+    return *imgfmt && *engine_format;
+}
+
+static bool is_yuv_engine_format(int format)
+{
+    switch (format) {
+    case K7SENGINE_PIXEL_FORMAT_YUV420P8:
+    case K7SENGINE_PIXEL_FORMAT_YUV420P10:
+    case K7SENGINE_PIXEL_FORMAT_YUV420P16:
+    case K7SENGINE_PIXEL_FORMAT_YUV422P8:
+    case K7SENGINE_PIXEL_FORMAT_YUV422P10:
+    case K7SENGINE_PIXEL_FORMAT_YUV422P16:
+    case K7SENGINE_PIXEL_FORMAT_YUV444P8:
+    case K7SENGINE_PIXEL_FORMAT_YUV444P10:
+    case K7SENGINE_PIXEL_FORMAT_YUV444P16:
+    case K7SENGINE_PIXEL_FORMAT_YUVA32:
+    case K7SENGINE_PIXEL_FORMAT_YUVA444P8:
+    case K7SENGINE_PIXEL_FORMAT_YUVA444P16:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static bool configure_input_format(struct mp_filter *f,
                                    struct mp_image *source)
 {
     struct priv *p = f->priv;
-    if (image_has_dovi(source) &&
+    const bool dovi_rgb_model =
+        p->model.output_channels == 3 &&
+        image_has_dovi(source);
+    int dovi_imgfmt = 0;
+    int dovi_engine_format = 0;
+    int dovi_component_bits = 0;
+    const bool dovi_yuv_supported =
+        dovi_rgb_model &&
+        get_source_dovi_yuv_formats(
+            source, &dovi_imgfmt, &dovi_engine_format,
+            &dovi_component_bits);
+    if (dovi_rgb_model &&
         !p->dovi_warning_logged)
     {
         MP_WARN(
             f,
-            "Dolby Vision detected; K7sEngine continues using the legacy "
-            "RGB conversion path. DOVI/Profile 5 color reshaping is not "
-            "fully supported for ONNX RGB models yet.\n");
+            dovi_yuv_supported
+                ? "Dolby Vision RGB model detected; K7sEngine is using a "
+                  "temporary YUV round-trip: YUV remains at the mpv "
+                  "boundary, and K7sEngine converts to RGB for inference "
+                  "before returning YUV. Explicit RGB output is disabled; "
+                  "DOVI color reshaping is not fully supported yet.\n"
+                : "Dolby Vision RGB model detected, but the source YUV "
+                  "layout cannot be preserved. The existing RGB conversion "
+                  "fallback is used; DOVI color reshaping is not fully "
+                  "supported yet.\n");
         p->dovi_warning_logged = true;
     }
     const bool has_alpha =
@@ -878,7 +1014,12 @@ static bool configure_input_format(struct mp_filter *f,
     int input_imgfmt = 0;
     int engine_input_format = 0;
 
-    if (p->model.output_channels == 1) {
+    p->dovi_yuv_roundtrip = dovi_yuv_supported;
+    if (p->dovi_yuv_roundtrip) {
+        input_imgfmt = dovi_imgfmt;
+        engine_input_format = dovi_engine_format;
+        p->input_component_bits = dovi_component_bits;
+    } else if (p->model.output_channels == 1) {
         const bool keep_alpha =
             has_alpha && !efficient;
         const bool native_yuv =
@@ -982,7 +1123,9 @@ static bool configure_input_format(struct mp_filter *f,
         return false;
     }
     struct mp_autoconvert *selected =
-        efficient || !has_alpha
+        p->dovi_yuv_roundtrip
+            ? p->convert_opaque
+            : efficient || !has_alpha
             ? p->convert_opaque
             : p->convert_alpha;
     if (!selected) {
@@ -1015,6 +1158,19 @@ static bool configure_converters(
             : (source->params.repr.bits.sample_depth
                    ? source->params.repr.bits.sample_depth
                    : 8);
+    if (p->model.output_channels == 3 &&
+        image_has_dovi(source))
+    {
+        int imgfmt = 0;
+        int engine_format = 0;
+        int component_bits = 0;
+        if (get_source_dovi_yuv_formats(
+                source, &imgfmt, &engine_format, &component_bits)) {
+            mp_autoconvert_add_imgfmt(
+                p->convert_opaque, imgfmt, 0);
+            return true;
+        }
+    }
     if (p->model.output_channels == 1) {
         const bool native_yuv =
             (source->fmt.flags & MP_IMGFLAG_YUV_P) &&
@@ -1560,7 +1716,7 @@ static bool build_job_inputs(struct mp_filter *f, struct k7e_job *job)
 }
 
 static void configure_output_options(
-    struct priv *p, struct k7e_job *job)
+    struct mp_filter *f, struct priv *p, struct k7e_job *job)
 {
     const bool input_has_alpha =
         p->engine_input_format == K7SENGINE_PIXEL_FORMAT_RGBA32 ||
@@ -1569,7 +1725,47 @@ static void configure_output_options(
         p->engine_input_format == K7SENGINE_PIXEL_FORMAT_YUVA444P16 ||
         p->engine_input_format == K7SENGINE_PIXEL_FORMAT_YUVA32;
 
-    if (p->opts->output_format) {
+    if (p->dovi_yuv_roundtrip) {
+        if (p->opts->output_format &&
+            is_yuv_engine_format(p->opts->output_format))
+        {
+            p->output_engine_format =
+                p->opts->output_format;
+        } else {
+            int shift_x = 0;
+            int shift_y = 0;
+            int component_bits = 0;
+            if (!get_source_yuv_layout(
+                    job->frames[p->radius],
+                    &shift_x, &shift_y, &component_bits))
+            {
+                MP_ERR(
+                    f,
+                    "Dolby Vision YUV round-trip lost the source layout.\n");
+                p->output_engine_format =
+                    get_yuv_engine_format(
+                        0, 0, p->input_component_bits);
+            } else {
+                const bool original_subsampling =
+                    p->opts->quality ==
+                        K7SENGINE_QUALITY_AUTO ||
+                    p->opts->quality ==
+                        K7SENGINE_QUALITY_EFFICIENT;
+                if (!original_subsampling) {
+                    shift_x = 0;
+                    shift_y = 0;
+                    if (p->quality ==
+                        K7SENGINE_QUALITY_HIGH)
+                    {
+                        component_bits = 16;
+                    }
+                }
+                p->output_engine_format =
+                    get_yuv_engine_format(
+                        shift_x, shift_y, component_bits);
+            }
+        }
+    } else if (p->opts->output_format) {
         p->output_engine_format = p->opts->output_format;
     } else if (p->quality == K7SENGINE_QUALITY_EFFICIENT) {
         p->output_engine_format =
@@ -1656,7 +1852,7 @@ static struct k7e_job *create_job(
         talloc_free(job);
         return NULL;
     }
-    configure_output_options(p, job);
+    configure_output_options(f, p, job);
     return job;
 }
 

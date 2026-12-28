@@ -82,10 +82,9 @@ Copy-Item -Force $source $destination
     "MPV_K7E_BASE=$expectedCommit"
     "SOURCE_MODE=$SourceMode"
     "SOURCE_REFERENCE=$Reference"
-    "MPV_K7E_COMMIT=$($manifest.MPV_K7E_COMMIT)"
+    "MPV_K7E_BASE_COMMIT=$($manifest.MPV_K7E_BASE_COMMIT)"
     "PATCH=$($manifest.MPV_K7E_PATCH)"
     "SOURCE=$($manifest.MPV_K7E_SOURCE)"
-    "SOURCE_BLOB=$($manifest.MPV_K7E_SOURCE_BLOB)"
     "SOURCE_SHA256=$($manifest.MPV_K7E_SOURCE_SHA256)"
     "PATCH_SHA256=$($manifest.MPV_K7E_PATCH_SHA256)"
 ) | Set-Content -LiteralPath $marker -Encoding ascii

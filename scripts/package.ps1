@@ -249,7 +249,7 @@ $buildInformation = @(
     "mpv 引用: $($resolved.Reference)"
     "mpv commit: $($resolved.Commit)"
     "mpv 上游: $($resolved.Repository)"
-    "vf=k7e commit: $($manifest.MPV_K7E_COMMIT)"
+    "vf=k7e 基线 commit: $($manifest.MPV_K7E_BASE_COMMIT)"
     "构建时间 UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
     "编译器: $compilerExecutable"
     "运行时 DLL 数: $($runtimeDllPaths.Count)"

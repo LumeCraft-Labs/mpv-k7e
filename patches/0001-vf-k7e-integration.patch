@@ -1,8 +1,8 @@
 diff --git a/DOCS/man/vf.rst b/DOCS/man/vf.rst
-index a1f036ac29ef319736e3ccec026cded68ee41868..beadea21f5d0f6fb3375640469d120f51e66008b 100644
+index a1f036ac29ef319736e3ccec026cded68ee41868..33920daa7555e37d02b99542da5d313e7280de81 100644
 --- a/DOCS/man/vf.rst
 +++ b/DOCS/man/vf.rst
-@@ -396,6 +396,91 @@ Available mpv-only filters are:
+@@ -396,6 +396,95 @@ Available mpv-only filters are:
          libswscale and other FFmpeg components completely ignore this.
          ``none`` is available only starting from libplacebo vN.344.0.
  
@@ -58,11 +58,14 @@ index a1f036ac29ef319736e3ccec026cded68ee41868..beadea21f5d0f6fb3375640469d120f5
 +        creating ONNX sessions or constructing conversion graphs. Equal to the
 +        threshold still runs inference. Omit or leave empty to disable.
 +
-+    Dolby Vision Profile 5 keeps the existing legacy super-resolution path.
-+    The filter emits one warning per playback that 3-channel RGB models still
-+    use the generic DOVI-to-RGB conversion and that DOVI reshaping is not
-+    fully supported yet. Image metadata continues through the existing
-+    attribute-copy path.
++    Dolby Vision Profile 5 uses a temporary YUV round-trip for 3-channel RGB
++    models. The bridge preserves the source YUV layout at the mpv boundary;
++    K7sEngine converts that YUV to the model's RGB tensor for inference and
++    converts the super-resolved tensor back to YUV. ``auto`` and ``efficient``
++    restore the original YUV chroma subsampling and component depth, while
++    ``standard`` and ``high`` use YUV444. Explicit RGB output formats are
++    replaced by this YUV path, and explicit YUV output formats remain valid.
++    Full DOVI color reshaping is still not supported.
 +
 +    ``output-format``
 +        Select ``rgb24``, ``rgb48``, ``gbrp8``, ``gbrp10``, ``gbrp16``,
@@ -77,7 +80,8 @@ index a1f036ac29ef319736e3ccec026cded68ee41868..beadea21f5d0f6fb3375640469d120f5
 +        Efficient mode ignores source bit depth and alpha; RGB models use the
 +        8-bit planar path and luma-only models use 8-bit YUV. High mode uses
 +        GBRP16/RGBA64 for RGB models and YUV/YUVA444P16 for luma models.
-+        Explicit ``output-format`` takes precedence. Default: ``efficient``.
++        Explicit ``output-format`` takes precedence, except that Dolby Vision
++        RGB-model processing always returns YUV. Default: ``efficient``.
 +
 +    Example on Windows 11:
 +
